@@ -97,6 +97,11 @@ When adding actual files to the `ar` archive, the header can be easily populated
 using the helper functions `NewHeaderFromFile` and `NewHeaderFromFileInfo`.
 `WriteHeader` copies the header, so you can reuse it for later entries.
 
+If writing to the underlying output fails, discard the archive rather than
+retrying or resuming it. Check the error from `Close`, too: when writing an
+entry of unknown size to a non-seekable output, buffered data may not reach
+the output until the next `WriteHeader` or `Close` call.
+
 ### Caveats for automatic file size determination:
 
 - If the underlying `io.Writer` is an `*os.File` or if it at least implements

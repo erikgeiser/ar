@@ -9,7 +9,9 @@ import (
 
 // Writer allows for sequential writing of an ar file by consecutively writing
 // each file's header using WriteHeader and body using one or more calls to
-// Write. Remember to call Close after finishing the last entry.
+// Write. Remember to call Close after finishing the last entry. If the
+// underlying output returns an error, discard the archive instead of retrying
+// or continuing to use the Writer.
 type Writer interface {
 	// WriteHeader writes the file entry header and if necessary the global ar
 	// header. By setting Header.Size == UnknownSize, the file size will be
@@ -20,7 +22,8 @@ type Writer interface {
 
 	// Write writes the actual file content corresponding to the file header that
 	// was previously written using WriteHeader. An ar file can be written in
-	// multiple consecutive Write calls.
+	// multiple consecutive Write calls. Write can return both a positive byte
+	// count and an error if the underlying output accepts only part of the data.
 	Write([]byte) (int, error)
 
 	// Close ensures that the complete ar content is flushed.

@@ -168,6 +168,67 @@ func TestWriterModeField(t *testing.T) {
 	}
 }
 
+func TestStreamWriterOutputError(t *testing.T) {
+	t.Parallel()
+
+	outputErr := errors.New("output failed")
+
+	for _, tc := range []struct {
+		name     string
+		size     int64
+		body     string
+		accepted int
+	}{
+		{"partial direct write", 2, "ab", 1},
+		{"partial buffered flush", UnknownSize, "ab", 1},
+		{"alignment write", 3, "abc", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remaining := len(GlobalHeader) + HeaderSize + tc.accepted
+
+			w := NewWriter(writerFunc(func(p []byte) (int, error) {
+				if len(p) > remaining {
+					n := remaining
+					remaining = 0
+
+					return n, outputErr
+				}
+
+				remaining -= len(p)
+
+				return len(p), nil
+			}))
+
+			err := w.WriteHeader(&Header{Name: "entry", Size: tc.size})
+			if err != nil {
+				t.Fatalf("write header: %v", err)
+			}
+
+			n, err := w.Write([]byte(tc.body))
+			if tc.size != UnknownSize && tc.accepted < len(tc.body) {
+				if n != tc.accepted || !errors.Is(err, outputErr) {
+					t.Fatalf("write: got (%d, %v), want (%d, %v)", n, err, tc.accepted, outputErr)
+				}
+
+				return // discard the failed archive, without attempting to finalize it
+			}
+
+			if n != len(tc.body) || err != nil {
+				t.Fatalf("write: got (%d, %v), want (%d, nil)", n, err, len(tc.body))
+			}
+
+			err = w.Close()
+			if !errors.Is(err, outputErr) {
+				t.Fatalf("close: got %v, want %v", err, outputErr)
+			}
+		})
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
 func tempFile(tb testing.TB) *os.File {
 	tb.Helper()
 

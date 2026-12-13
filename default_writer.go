@@ -73,11 +73,11 @@ func (w *defaultWriter) Write(data []byte) (int, error) {
 	// directly without buffering while keeping tracks of the number of bytes
 	// written compared to the advertised file size
 	n, err := w.w.Write(data)
-	if err != nil {
-		return 0, fmt.Errorf("writing to buffer: %w", err)
-	}
 
 	w.remainingBytes -= int64(n)
+	if err != nil {
+		return n, fmt.Errorf("writing file content: %w", err)
+	}
 
 	return n, nil
 }
