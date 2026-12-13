@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+const (
+	defaultMaxGNUNameTableSize = 16 << 20 // 16 MiB
+	defaultMaxBSDNameSize      = 1 << 20  // 1 MiB
+)
+
 // Reader allows to sequentially read ar files by first reading an entry's
 // header using Next and then reading the full file content using Read.
 type Reader struct {
@@ -25,6 +30,14 @@ type Reader struct {
 	// GNU/binutils ar program will be corrupt if a file name is longer than 16
 	// characters.
 	DisableGnuExtensions bool
+
+	// MaxGNUNameTableSize limits the size in bytes of a GNU long-name table.
+	// Non-positive values use the default of 16 MiB.
+	MaxGNUNameTableSize int
+
+	// MaxBSDNameSize limits the size in bytes of a BSD extended name, including
+	// any NUL padding. Non-positive values use the default of 1 MiB.
+	MaxBSDNameSize int
 
 	r             io.Reader
 	remainingSize int64
@@ -109,49 +122,66 @@ var (
 )
 
 func (r *Reader) parseHeader(hdr *Header) error {
-	_, err := io.ReadFull(r.r, r.headerBuffer)
-	if err != nil {
-		return fmt.Errorf("read header: %w", err)
-	}
+	for {
+		_, err := io.ReadFull(r.r, r.headerBuffer)
+		if err != nil {
+			return fmt.Errorf("read header: %w", err)
+		}
 
-	err = parseTraditionalHeader(hdr, r.headerBuffer)
-	if err != nil {
-		return err
+		err = parseTraditionalHeader(hdr, r.headerBuffer)
+		if err != nil {
+			return err
+		}
+
+		if r.DisableGnuExtensions || hdr.Name != gnuExtendedFormatNameTable {
+			break
+		}
+
+		err = r.readGNUNameTable(hdr.Size)
+		if err != nil {
+			return err
+		}
 	}
 
 	if r.DisableBSDExtensions && r.DisableGnuExtensions {
 		return nil
 	}
 
+	return r.parseExtendedName(hdr)
+}
+
+func (r *Reader) readGNUNameTable(size int64) error {
+	limit := r.MaxGNUNameTableSize
+	if limit <= 0 {
+		limit = defaultMaxGNUNameTableSize
+	}
+
+	if size > int64(limit) {
+		return fmt.Errorf("GNU name table size %d exceeds limit %d", size, limit)
+	}
+
+	r.gnuNameBuffer = make([]byte, size)
+
+	_, err := io.ReadFull(r.r, r.gnuNameBuffer)
+	if err != nil {
+		return fmt.Errorf("read GNU name table: %w", err)
+	}
+
+	if size%2 != 0 {
+		_, err = io.CopyN(io.Discard, r.r, 1)
+		if err != nil {
+			return fmt.Errorf("skip GNU name table padding: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func (r *Reader) parseExtendedName(hdr *Header) error {
 	bsdExtendedNameSize := bsdExtendedNameRE.FindStringSubmatch(hdr.Name)
 	gnuExtendedNameOffset := gnuExtendedNameRE.FindStringSubmatch(hdr.Name)
 
 	switch {
-	case hdr.Name == gnuExtendedFormatNameTable && !r.DisableGnuExtensions:
-		// read the GNU file name lookup table
-		r.gnuNameBuffer = make([]byte, hdr.Size)
-
-		_, err := io.ReadFull(r.r, r.gnuNameBuffer)
-		if err != nil {
-			return fmt.Errorf("read GNU name table: %w", err)
-		}
-
-		if hdr.Size%2 != 0 {
-			_, err = io.CopyN(io.Discard, r.r, 1)
-			if err != nil {
-				return fmt.Errorf("skip GNU name table padding: %w", err)
-			}
-		}
-
-		nextHeader, err := r.Next()
-		if err != nil {
-			return err
-		}
-
-		// present the next header to the caller
-		*hdr = *nextHeader
-
-		return nil
 	case len(gnuExtendedNameOffset) == 2 && !r.DisableGnuExtensions:
 		// lookup actual file name from the GNU file name lookup table
 		if r.gnuNameBuffer == nil {
@@ -182,9 +212,22 @@ func (r *Reader) parseHeader(hdr *Header) error {
 		hdr.Name = string(r.gnuNameBuffer[nameOffset : nameOffset+terminatorIndex])
 	case len(bsdExtendedNameSize) == 2 && !r.DisableBSDExtensions:
 		// read actual file name from the beginning of the data section in BSD style
-		actualNameSize, err := strconv.Atoi(bsdExtendedNameSize[1])
+		actualNameSize, err := strconv.ParseInt(bsdExtendedNameSize[1], 10, 64)
 		if err != nil {
 			return fmt.Errorf("parse BSD extended name size: %w", err)
+		}
+
+		if actualNameSize > hdr.Size {
+			return fmt.Errorf("BSD extended name size %d exceeds member size %d", actualNameSize, hdr.Size)
+		}
+
+		limit := r.MaxBSDNameSize
+		if limit <= 0 {
+			limit = defaultMaxBSDNameSize
+		}
+
+		if actualNameSize > int64(limit) {
+			return fmt.Errorf("BSD extended name size %d exceeds limit %d", actualNameSize, limit)
 		}
 
 		nameBuffer := make([]byte, actualNameSize)
@@ -194,7 +237,7 @@ func (r *Reader) parseHeader(hdr *Header) error {
 			return fmt.Errorf("read BSD extended name: %w", err)
 		}
 
-		hdr.Size -= int64(actualNameSize) // correct file size
+		hdr.Size -= actualNameSize // correct file size
 		hdr.Name = strings.TrimRight(string(nameBuffer), "\x00")
 	}
 
@@ -256,6 +299,10 @@ func parseTraditionalHeader(hdr *Header, rawHeader []byte) (err error) {
 	hdr.Size, err = unpackUint64(rawHeader[offset : offset+sizeFieldSize])
 	if err != nil {
 		return fmt.Errorf("parse file size: %w", err)
+	}
+
+	if hdr.Size < 0 {
+		return fmt.Errorf("negative file size: %d", hdr.Size)
 	}
 
 	return nil

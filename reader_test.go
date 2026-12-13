@@ -3,8 +3,10 @@ package ar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -256,42 +258,12 @@ func TestReadBSDNameExtensionDisabled(t *testing.T) {
 func TestReadGNUNameTablePadding(t *testing.T) {
 	t.Parallel()
 
-	buf := &bytes.Buffer{}
+	// Skip both tables, including the second one's padding, and use the latest
+	// table when resolving the following member's name.
+	archive := GlobalHeader + rawMemberHeader("//", 6) + "oldx/\n" +
+		rawMemberHeader("//", 3) + "x/\n\n" + rawMemberHeader("/0", 4) + "data"
 
-	err := writeGlobalHeader(buf)
-	if err != nil {
-		t.Fatalf("write global header: %v", err)
-	}
-
-	// The GNU name table has an odd size, so it is followed by a padding byte.
-	// Since the reader consumes the name table internally, parseHeader must also
-	// consume this padding byte before recursively reading the next header.
-	err = writeHeader(buf, &Header{Name: gnuExtendedFormatNameTable, Size: 3})
-	if err != nil {
-		t.Fatalf("write GNU name table header: %v", err)
-	}
-
-	_, err = buf.WriteString("x/\n")
-	if err != nil {
-		t.Fatalf("write GNU name table: %v", err)
-	}
-
-	err = buf.WriteByte(padding)
-	if err != nil {
-		t.Fatalf("write GNU name table padding: %v", err)
-	}
-
-	err = writeHeader(buf, &Header{Name: "/0", Size: 4})
-	if err != nil {
-		t.Fatalf("write file header: %v", err)
-	}
-
-	_, err = buf.WriteString("data")
-	if err != nil {
-		t.Fatalf("write file content: %v", err)
-	}
-
-	r, err := NewReader(bytes.NewReader(buf.Bytes()))
+	r, err := NewReader(strings.NewReader(archive))
 	if err != nil {
 		t.Fatalf("new reader: %v", err)
 	}
@@ -313,6 +285,118 @@ func TestReadGNUNameTablePadding(t *testing.T) {
 	if !bytes.Equal(data, []byte("data")) {
 		t.Fatalf("data mismatch: got %q instead of %q", string(data), "data")
 	}
+}
+
+func TestReadInvalidMemberSizes(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		member string
+		size   int64
+		want   string
+	}{
+		{"negative body", "file", -2, "negative file size"},
+		{"negative GNU table", "//", -2, "negative file size"},
+		{"oversized GNU table", "//", defaultMaxGNUNameTableSize + 1, "GNU name table size"},
+		{"BSD name larger than member", "#1/4", 2, "exceeds member size"},
+		{"oversized BSD name", fmt.Sprintf("#1/%d", defaultMaxBSDNameSize+1), defaultMaxBSDNameSize + 1, "exceeds limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			const payload = "data"
+
+			src := strings.NewReader(GlobalHeader + rawMemberHeader(tc.member, tc.size) + payload)
+
+			r, err := NewReader(src)
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			_, err = r.Next()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Next: got %v, want error containing %q", err, tc.want)
+			}
+
+			if src.Len() != len(payload) {
+				t.Fatal("Next read member data before rejecting the header")
+			}
+		})
+	}
+}
+
+func TestReaderNameLimits(t *testing.T) {
+	t.Parallel()
+
+	gnu := rawMemberHeader("//", 4) + "ab/\n" + rawMemberHeader("/0", 0)
+	bsd := rawMemberHeader("#1/4", 4) + "abcd"
+
+	for _, tc := range []struct {
+		name     string
+		member   string
+		gnuLimit int
+		bsdLimit int
+		wantName string
+		wantErr  string
+	}{
+		{"GNU exceeds limit", gnu, 3, 4, "", "GNU name table size 4 exceeds limit 3"},
+		{"GNU exactly at limit", gnu, 4, 3, "ab", ""},
+		{"BSD exceeds limit", bsd, 4, 3, "", "BSD extended name size 4 exceeds limit 3"},
+		{"BSD exactly at limit", bsd, 3, 4, "abcd", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, err := NewReader(strings.NewReader(GlobalHeader + tc.member))
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			r.MaxGNUNameTableSize = tc.gnuLimit
+			r.MaxBSDNameSize = tc.bsdLimit
+
+			hdr, err := r.Next()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Next: got %v, want error containing %q", err, tc.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Next: %v", err)
+			}
+
+			if hdr.Name != tc.wantName {
+				t.Fatalf("name: got %q, want %q", hdr.Name, tc.wantName)
+			}
+		})
+	}
+}
+
+func TestReadLargeMemberHeader(t *testing.T) {
+	t.Parallel()
+
+	// Member bodies are streamed and need not fit within either metadata limit.
+	r, err := NewReader(strings.NewReader(GlobalHeader + rawMemberHeader("file", maxSize)))
+	if err != nil {
+		t.Fatalf("new reader: %v", err)
+	}
+
+	hdr, err := r.Next()
+	if err != nil {
+		t.Fatalf("read header: %v", err)
+	}
+
+	if hdr.Size != maxSize {
+		t.Fatalf("member size: got %d, want %d", hdr.Size, int64(maxSize))
+	}
+}
+
+func rawMemberHeader(name string, size int64) string {
+	return fmt.Sprintf("%-16s%-12d%-6d%-6d%-8s%-10d%s", name, 0, 0, 0, "100644", size, HeaderTerminator)
 }
 
 func TestReadGNUNameExtension(t *testing.T) {
