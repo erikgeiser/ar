@@ -26,7 +26,8 @@ type Writer interface {
 	// count and an error if the underlying output accepts only part of the data.
 	Write(data []byte) (int, error)
 
-	// Close ensures that the complete ar content is flushed.
+	// Close ensures that the complete ar content is flushed. If no members have
+	// been written, it writes the global header for an empty archive.
 	Close() error
 }
 
@@ -43,10 +44,23 @@ func NewWriter(w io.Writer) Writer {
 	return &defaultWriter{w: w}
 }
 
-func writeGlobalHeader(w io.Writer) error {
-	_, err := w.Write([]byte(GlobalHeader))
+func ensureGlobalHeader(w io.Writer, emitted *bool) error {
+	if *emitted {
+		return nil
+	}
 
-	return err
+	n, err := w.Write([]byte(GlobalHeader))
+	if err != nil {
+		return err
+	}
+
+	if n != len(GlobalHeader) {
+		return io.ErrShortWrite
+	}
+
+	*emitted = true
+
+	return nil
 }
 
 // encodeHeader validates and builds the fixed-size header without writing output.

@@ -35,6 +35,61 @@ func TestNewWriterDefault(t *testing.T) {
 	}
 }
 
+func TestWriterEmptyArchive(t *testing.T) {
+	t.Parallel()
+
+	for _, backend := range []string{"stream", "file"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			var dst io.ReadWriter = &buf
+			if backend == "file" {
+				dst = tempFile(t)
+			}
+
+			w := NewWriter(dst)
+			for range 2 {
+				err := w.Close()
+				if err != nil {
+					t.Fatalf("close empty archive: %v", err)
+				}
+			}
+
+			if seeker, ok := dst.(io.Seeker); ok {
+				_, err := seeker.Seek(0, io.SeekStart)
+				if err != nil {
+					t.Fatalf("rewind archive: %v", err)
+				}
+			}
+
+			data, err := io.ReadAll(dst)
+			if err != nil {
+				t.Fatalf("read archive: %v", err)
+			}
+
+			if string(data) != GlobalHeader {
+				t.Fatalf("empty archive: got %q, want %q", data, GlobalHeader)
+			}
+		})
+	}
+}
+
+func TestWriterEmptyArchiveOutputError(t *testing.T) {
+	t.Parallel()
+
+	outputErr := errors.New("output failed")
+	w := NewWriter(writerFunc(func([]byte) (int, error) {
+		return 0, outputErr
+	}))
+
+	err := w.Close()
+	if !errors.Is(err, outputErr) {
+		t.Fatalf("close: got %v, want %v", err, outputErr)
+	}
+}
+
 func TestWriterReusesHeader(t *testing.T) {
 	t.Parallel()
 

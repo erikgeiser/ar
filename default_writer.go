@@ -25,14 +25,9 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 		return err
 	}
 
-	// emit a global header before writing the first header
-	if !w.emittedGlobalHeader {
-		err := writeGlobalHeader(w.w)
-		if err != nil {
-			return err
-		}
-
-		w.emittedGlobalHeader = true
+	err = ensureGlobalHeader(w.w, &w.emittedGlobalHeader)
+	if err != nil {
+		return err
 	}
 
 	// ensure that the previous entry is completely finished and padding is
@@ -143,5 +138,10 @@ func (w *defaultWriter) finalizeEntry() error {
 }
 
 func (w *defaultWriter) Close() error {
+	err := ensureGlobalHeader(w.w, &w.emittedGlobalHeader)
+	if err != nil {
+		return err
+	}
+
 	return w.finalizeEntry()
 }
