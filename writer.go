@@ -116,7 +116,7 @@ func packUint64(w io.Writer, value int64, fieldWidth int) error {
 }
 
 func packOctal(w io.Writer, value uint32, fieldWidth int) error {
-	return packString(w, "100"+strconv.FormatUint(uint64(value), 8), fieldWidth)
+	return packString(w, fmt.Sprintf("100%03o", value), fieldWidth)
 }
 
 func packString(w io.Writer, s string, fieldWidth int) error {

@@ -135,6 +135,39 @@ func TestWriterReusesHeader(t *testing.T) {
 	}
 }
 
+func TestWriterModeField(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		mode uint32
+		want string
+	}{
+		{0, "100000  "},
+		{0o7, "100007  "},
+		{0o644, "100644  "},
+	} {
+		var buf bytes.Buffer
+
+		w := NewWriter(&buf)
+
+		err := w.WriteHeader(&Header{Name: "entry", Mode: tc.mode})
+		if err != nil {
+			t.Fatalf("write header: %v", err)
+		}
+
+		err = w.Close()
+		if err != nil {
+			t.Fatalf("close: %v", err)
+		}
+
+		offset := len(GlobalHeader) + nameFieldSize + modTimeFieldSize + uidFieldSize + gidFieldSize
+
+		if got := buf.String()[offset : offset+modeFieldSize]; got != tc.want {
+			t.Errorf("mode field for %o: got %q, want %q", tc.mode, got, tc.want)
+		}
+	}
+}
+
 func tempFile(tb testing.TB) *os.File {
 	tb.Helper()
 
