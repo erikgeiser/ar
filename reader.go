@@ -67,10 +67,11 @@ func NewReader(r io.Reader) (*Reader, error) {
 // Next returns the header of the next file entry in the ar file and enables
 // reading the corresponding body in subsequent Read calls. If Next is called
 // before the previous file is completely read, the remaining bytes of the
-// previous file will be skipped automatically.
+// previous file will be skipped automatically. For seekable inputs, Next seeks
+// past unread data when it can verify that the data exists.
 func (r *Reader) Next() (*Header, error) {
 	if r.remainingSize > 0 {
-		n, err := io.CopyN(io.Discard, r.r, r.remainingSize)
+		n, err := skipMemberData(r.r, r.remainingSize)
 		r.remainingSize -= n
 
 		if err != nil {
@@ -110,6 +111,47 @@ func (r *Reader) Next() (*Header, error) {
 	r.expectPadding = onDiskSize%2 != 0 //nolint:mnd
 
 	return &hdr, nil
+}
+
+func skipMemberData(src io.Reader, size int64) (int64, error) {
+	seeker, ok := src.(io.Seeker)
+	if !ok {
+		return io.CopyN(io.Discard, src, size)
+	}
+
+	start, err := seeker.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return io.CopyN(io.Discard, src, size)
+	}
+
+	end, err := seeker.Seek(0, io.SeekEnd)
+	if err != nil {
+		// SeekEnd may be unsupported, and a failed seek may have moved the cursor.
+		pos, err := seeker.Seek(0, io.SeekCurrent)
+		if err != nil || pos != start {
+			_, err = seeker.Seek(start, io.SeekStart)
+			if err != nil {
+				return 0, fmt.Errorf("restore position after failed end seek: %w", err)
+			}
+		}
+
+		return io.CopyN(io.Discard, src, size)
+	}
+
+	// Seeking beyond EOF can succeed, so check the remaining length first.
+	available := max(end-start, 0)
+	if available < size {
+		return available, io.ErrUnexpectedEOF
+	}
+
+	if available > size {
+		_, err = seeker.Seek(start+size, io.SeekStart)
+		if err != nil {
+			return 0, fmt.Errorf("seek past unread member data: %w", err)
+		}
+	}
+
+	return size, nil
 }
 
 // Read reads the file content of the entry whose header was previously read using Next.

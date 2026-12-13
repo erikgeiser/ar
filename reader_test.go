@@ -89,21 +89,24 @@ func TestReaderTruncatedMember(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name string
-		body string
-		skip bool
+		name     string
+		body     string
+		skip     bool
+		fallback bool
 	}{
-		{"read empty body", "", false},
-		{"read partial body", "ab", false},
-		{"skip empty body", "", true},
-		{"skip partial body", "ab", true},
+		{"read empty body", "", false, false},
+		{"read partial body", "ab", false, false},
+		{"skip empty body", "", true, false},
+		{"skip partial body", "ab", true, false},
+		{"skip partial body without SeekEnd", "ab", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			archive := GlobalHeader + rawMemberHeader("file", 4) + tc.body
+			src := &trackingReadSeeker{Reader: strings.NewReader(archive), failSeekEnd: tc.fallback}
 
-			r, err := NewReader(strings.NewReader(archive))
+			r, err := NewReader(src)
 			if err != nil {
 				t.Fatalf("new reader: %v", err)
 			}
@@ -209,6 +212,96 @@ func TestReaderSkip(t *testing.T) {
 	if !bytes.Equal(data, expected) {
 		t.Fatalf("content mismatch: got %q, expected %q", string(data), string(expected))
 	}
+}
+
+func TestReaderSkipUnreadData(t *testing.T) {
+	t.Parallel()
+
+	const firstBody = "abcde"
+
+	for _, tc := range []struct {
+		name        string
+		seekable    bool
+		failSeekEnd bool
+		wantRead    int
+	}{
+		{"seek", true, false, 1 + HeaderSize},
+		{"failed SeekEnd", true, true, len(firstBody) + HeaderSize},
+		{"non-seekable", false, false, len(firstBody) + HeaderSize},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			data := GlobalHeader + rawMemberHeader("first", int64(len(firstBody))) + firstBody + "\n" +
+				rawMemberHeader("second", 2) + "ok"
+			src := &trackingReadSeeker{Reader: strings.NewReader(data), failSeekEnd: tc.failSeekEnd}
+
+			var input io.Reader = src
+			if !tc.seekable {
+				input = struct{ io.Reader }{src}
+			}
+
+			r, err := NewReader(input)
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			_, err = r.Next()
+			if err != nil {
+				t.Fatalf("read first header: %v", err)
+			}
+
+			var firstByte [1]byte
+
+			_, err = io.ReadFull(r, firstByte[:])
+			if err != nil {
+				t.Fatalf("read part of first member: %v", err)
+			}
+
+			before := src.readBytes
+
+			hdr, err := r.Next()
+			if err != nil {
+				t.Fatalf("read second header: %v", err)
+			}
+
+			if hdr.Name != "second" {
+				t.Fatalf("next member: got %q, want second", hdr.Name)
+			}
+
+			if got := src.readBytes - before; got != tc.wantRead {
+				t.Fatalf("Next read %d bytes from source, want %d", got, tc.wantRead)
+			}
+
+			body, err := io.ReadAll(r)
+			if err != nil || string(body) != "ok" {
+				t.Fatalf("read second member: got (%q, %v), want (ok, nil)", body, err)
+			}
+		})
+	}
+}
+
+type trackingReadSeeker struct {
+	*strings.Reader
+	readBytes   int
+	failSeekEnd bool
+}
+
+func (r *trackingReadSeeker) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	r.readBytes += n
+
+	return n, err
+}
+
+func (r *trackingReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	pos, err := r.Reader.Seek(offset, whence)
+	if whence == io.SeekEnd && r.failSeekEnd {
+		// Simulate a failed seek that moves the cursor anyway.
+		return 0, errors.New("SeekEnd unsupported")
+	}
+
+	return pos, err
 }
 
 func TestReaderSkipPadded(t *testing.T) {
