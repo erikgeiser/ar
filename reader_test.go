@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -543,13 +544,14 @@ func TestReadInvalidMemberSizes(t *testing.T) {
 		name   string
 		member string
 		size   int64
-		want   string
+		want   error
 	}{
-		{"negative body", "file", -2, "negative file size"},
-		{"negative GNU table", "//", -2, "negative file size"},
-		{"oversized GNU table", "//", defaultMaxGNUNameTableSize + 1, "GNU name table size"},
-		{"BSD name larger than member", "#1/4", 2, "exceeds member size"},
-		{"oversized BSD name", fmt.Sprintf("#1/%d", defaultMaxBSDNameSize+1), defaultMaxBSDNameSize + 1, "exceeds limit"},
+		{"negative body", "file", -2, ErrInvalidHeader},
+		{"negative GNU table", "//", -2, ErrInvalidHeader},
+		{"missing GNU table", "/0", 0, ErrInvalidHeader},
+		{"oversized GNU table", "//", defaultMaxGNUNameTableSize + 1, ErrMetadataLimit},
+		{"BSD name larger than member", "#1/4", 2, ErrInvalidHeader},
+		{"oversized BSD name", fmt.Sprintf("#1/%d", defaultMaxBSDNameSize+1), defaultMaxBSDNameSize + 1, ErrMetadataLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -564,8 +566,8 @@ func TestReadInvalidMemberSizes(t *testing.T) {
 			}
 
 			_, err = r.Next()
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Next: got %v, want error containing %q", err, tc.want)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Next: got %v, want error matching %v", err, tc.want)
 			}
 
 			if src.Len() != len(payload) {
@@ -607,8 +609,12 @@ func TestReaderNameLimits(t *testing.T) {
 
 			hdr, err := r.Next()
 			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("Next: got %v, want error containing %q", err, tc.wantErr)
+				if !errors.Is(err, ErrMetadataLimit) || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("Next: got %v, want %v with detail %q", err, ErrMetadataLimit, tc.wantErr)
+				}
+
+				if errors.Is(err, ErrInvalidHeader) {
+					t.Fatalf("Next: a metadata limit should not be classified as an invalid header: %v", err)
 				}
 
 				return
@@ -816,9 +822,65 @@ func TestReadGNUNameExtensionDisabled(t *testing.T) {
 func TestInvalidGlobalHeader(t *testing.T) {
 	t.Parallel()
 
-	_, err := NewReader(bytes.NewReader([]byte("non-ar file content")))
-	if !errors.Is(err, ErrInvalidGlobalHeader) {
-		t.Fatalf("reading non-ar file did not result in %q", ErrInvalidGlobalHeader)
+	for _, tc := range []struct {
+		input string
+		cause error
+	}{
+		{"non-ar file content", nil},
+		{"", io.EOF},
+		{"!<ar", io.ErrUnexpectedEOF},
+	} {
+		_, err := NewReader(strings.NewReader(tc.input))
+		if !errors.Is(err, ErrInvalidGlobalHeader) {
+			t.Errorf("NewReader(%q): got %v, want %v", tc.input, err, ErrInvalidGlobalHeader)
+		}
+
+		if tc.cause != nil && !errors.Is(err, tc.cause) {
+			t.Errorf("NewReader(%q): got %v, want underlying %v", tc.input, err, tc.cause)
+		}
+	}
+}
+
+func TestHeaderInputError(t *testing.T) {
+	t.Parallel()
+
+	inputErr := errors.New("input failed")
+
+	_, err := NewReader(iotest.ErrReader(inputErr))
+	if !errors.Is(err, inputErr) || errors.Is(err, ErrInvalidGlobalHeader) {
+		t.Fatalf("NewReader: got %v, want only the underlying input error", err)
+	}
+
+	r, err := NewReader(io.MultiReader(strings.NewReader(GlobalHeader), iotest.ErrReader(inputErr)))
+	if err != nil {
+		t.Fatalf("new reader: %v", err)
+	}
+
+	_, err = r.Next()
+	if !errors.Is(err, inputErr) || errors.Is(err, ErrInvalidHeader) {
+		t.Fatalf("Next: got %v, want only the underlying input error", err)
+	}
+}
+
+func TestInvalidHeaderParseCause(t *testing.T) {
+	t.Parallel()
+
+	header := []byte(rawMemberHeader("file", 0))
+	header[nameFieldSize+modTimeFieldSize+uidFieldSize] = 'x'
+
+	r, err := NewReader(strings.NewReader(GlobalHeader + string(header)))
+	if err != nil {
+		t.Fatalf("new reader: %v", err)
+	}
+
+	_, err = r.Next()
+	if !errors.Is(err, ErrInvalidHeader) || !strings.Contains(err.Error(), "parse gid") {
+		t.Fatalf("Next: got %v, want invalid member header with GID detail", err)
+	}
+
+	var numErr *strconv.NumError
+	if !errors.As(err, &numErr) {
+		t.Fatalf("Next: error %v lost the underlying parse error", err)
 	}
 }
 

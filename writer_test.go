@@ -274,8 +274,8 @@ func TestWriterRejectsInvalidHeaderBeforeOutput(t *testing.T) {
 
 			for _, header := range invalid {
 				err := w.WriteHeader(&header)
-				if err == nil {
-					t.Fatalf("accepted invalid header %q", header.Name)
+				if !errors.Is(err, ErrInvalidHeader) {
+					t.Fatalf("WriteHeader(%q): got %v, want %v", header.Name, err, ErrInvalidHeader)
 				}
 
 				if n := len(contents()); n != 0 {
@@ -296,8 +296,8 @@ func TestWriterRejectsInvalidHeaderBeforeOutput(t *testing.T) {
 			before := bytes.Clone(contents())
 
 			err = w.WriteHeader(&invalid[0])
-			if err == nil {
-				t.Fatal("accepted invalid header after valid member")
+			if !errors.Is(err, ErrInvalidHeader) {
+				t.Fatalf("invalid header after valid member: got %v, want %v", err, ErrInvalidHeader)
 			}
 
 			if !bytes.Equal(contents(), before) {

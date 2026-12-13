@@ -82,15 +82,15 @@ func encodeHeader(hdr *Header) ([HeaderSize]byte, error) {
 		// The actual size, including any extended name, is set at finalization.
 		size = maxSize
 	case size < 0:
-		return raw, fmt.Errorf("negative file size: %d", size)
+		return raw, fmt.Errorf("%w: negative file size: %d", ErrInvalidHeader, size)
 	case size > maxSize-int64(nameSize):
-		return raw, fmt.Errorf("file size %d plus %d name bytes exceeds %d", size, nameSize, int64(maxSize))
+		return raw, fmt.Errorf("%w: file size %d plus %d name bytes exceeds %d", ErrInvalidHeader, size, nameSize, int64(maxSize))
 	default:
 		size += int64(nameSize)
 	}
 
 	if hdr.Mode&^unixPermissionMask != 0 {
-		return raw, fmt.Errorf("invalid file mode %#o: only Unix permission and special bits are allowed", hdr.Mode)
+		return raw, fmt.Errorf("%w: file mode %#o includes non-permission bits", ErrInvalidHeader, hdr.Mode)
 	}
 
 	var offset int
@@ -109,7 +109,7 @@ func encodeHeader(hdr *Header) ([HeaderSize]byte, error) {
 	} {
 		err := packString(raw[offset:offset+field.width], field.value)
 		if err != nil {
-			return raw, fmt.Errorf("pack %s: %w", field.name, err)
+			return raw, fmt.Errorf("%w: pack %s: %w", ErrInvalidHeader, field.name, err)
 		}
 
 		offset += field.width

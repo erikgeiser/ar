@@ -105,7 +105,7 @@ func (w *fileWriter) finalizeEntry() error {
 
 		err := packString(newSize[:], strconv.FormatInt(w.currentEntrySize, 10))
 		if err != nil {
-			return fmt.Errorf("pack actual file size: %w", err)
+			return fmt.Errorf("%w: pack actual file size: %w", ErrInvalidHeader, err)
 		}
 
 		_, err = w.f.WriteAt(newSize[:], w.currentEntrySizeOffset)

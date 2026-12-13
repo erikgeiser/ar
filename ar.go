@@ -49,9 +49,17 @@ var (
 	// header size is retroactively corrected instead.
 	ErrWriteTooShort = errors.New("write too short")
 
-	// ErrInvalidGlobalHeader is returned by NewReader if the provided data does
-	// not start with the correct ar global header.
+	// ErrInvalidGlobalHeader is returned by NewReader if the global header is
+	// missing, incomplete, or does not match the ar magic bytes.
 	ErrInvalidGlobalHeader = errors.New("invalid global header")
+
+	// ErrInvalidHeader indicates a malformed member header on read or a member
+	// header that cannot be encoded on write.
+	ErrInvalidHeader = errors.New("invalid member header")
+
+	// ErrMetadataLimit indicates that a GNU name table or BSD extended name
+	// exceeds the corresponding size limit configured on the Reader.
+	ErrMetadataLimit = errors.New("metadata size limit exceeded")
 )
 
 const (

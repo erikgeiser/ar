@@ -53,6 +53,10 @@ func NewReader(r io.Reader) (*Reader, error) {
 
 	_, err := io.ReadFull(r, globalHeaderBuffer)
 	if err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, fmt.Errorf("read global header: %w: %w", ErrInvalidGlobalHeader, err)
+		}
+
 		return nil, fmt.Errorf("read global header: %w", err)
 	}
 
@@ -189,7 +193,7 @@ func (r *Reader) parseHeader(hdr *Header) (int64, error) {
 
 		err = parseTraditionalHeader(hdr, r.headerBuffer)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
 		}
 
 		if r.DisableGnuExtensions || hdr.Name != gnuExtendedFormatNameTable {
@@ -217,7 +221,7 @@ func (r *Reader) readGNUNameTable(size int64) error {
 	}
 
 	if size > int64(limit) {
-		return fmt.Errorf("GNU name table size %d exceeds limit %d", size, limit)
+		return fmt.Errorf("%w: GNU name table size %d exceeds limit %d", ErrMetadataLimit, size, limit)
 	}
 
 	r.gnuNameBuffer = make([]byte, size)
@@ -249,22 +253,22 @@ func (r *Reader) parseExtendedName(hdr *Header) error {
 	case len(gnuExtendedNameOffset) == 2 && !r.DisableGnuExtensions:
 		// lookup actual file name from the GNU file name lookup table
 		if r.gnuNameBuffer == nil {
-			return errors.New("encountered name reference without prior name table declaration")
+			return fmt.Errorf("%w: encountered name reference without prior name table declaration", ErrInvalidHeader)
 		}
 
 		nameOffset, err := strconv.Atoi(gnuExtendedNameOffset[1])
 		if err != nil {
-			return fmt.Errorf("parse GNU extended name offset: %w", err)
+			return fmt.Errorf("%w: parse GNU extended name offset: %w", ErrInvalidHeader, err)
 		}
 
 		if nameOffset < 0 {
-			return fmt.Errorf("invalid GNU name table offset: %d", nameOffset)
+			return fmt.Errorf("%w: invalid GNU name table offset: %d", ErrInvalidHeader, nameOffset)
 		}
 
 		if nameOffset >= len(r.gnuNameBuffer) {
 			return fmt.Errorf(
-				"GNU name table offset %d out of bounds for table of size %d",
-				nameOffset, len(r.gnuNameBuffer))
+				"%w: GNU name table offset %d out of bounds for table of size %d",
+				ErrInvalidHeader, nameOffset, len(r.gnuNameBuffer))
 		}
 
 		// determine end of file name
@@ -278,11 +282,11 @@ func (r *Reader) parseExtendedName(hdr *Header) error {
 		// read actual file name from the beginning of the data section in BSD style
 		actualNameSize, err := strconv.ParseInt(bsdExtendedNameSize[1], 10, 64)
 		if err != nil {
-			return fmt.Errorf("parse BSD extended name size: %w", err)
+			return fmt.Errorf("%w: parse BSD extended name size: %w", ErrInvalidHeader, err)
 		}
 
 		if actualNameSize > hdr.Size {
-			return fmt.Errorf("BSD extended name size %d exceeds member size %d", actualNameSize, hdr.Size)
+			return fmt.Errorf("%w: BSD extended name size %d exceeds member size %d", ErrInvalidHeader, actualNameSize, hdr.Size)
 		}
 
 		limit := r.MaxBSDNameSize
@@ -291,7 +295,7 @@ func (r *Reader) parseExtendedName(hdr *Header) error {
 		}
 
 		if actualNameSize > int64(limit) {
-			return fmt.Errorf("BSD extended name size %d exceeds limit %d", actualNameSize, limit)
+			return fmt.Errorf("%w: BSD extended name size %d exceeds limit %d", ErrMetadataLimit, actualNameSize, limit)
 		}
 
 		nameBuffer := make([]byte, actualNameSize)
@@ -351,7 +355,7 @@ func parseTraditionalHeader(hdr *Header, rawHeader []byte) (err error) {
 
 	gid, err := unpackUint64(rawHeader[offset : offset+gidFieldSize])
 	if err != nil {
-		return fmt.Errorf("parse uid: %w", err)
+		return fmt.Errorf("parse gid: %w", err)
 	}
 
 	hdr.GID = gid
