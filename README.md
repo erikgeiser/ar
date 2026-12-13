@@ -6,7 +6,6 @@
     <a href="https://github.com/erikgeiser/ar/actions?workflow=Tests"><img alt="GitHub Action: Tests" src="https://img.shields.io/github/actions/workflow/status/erikgeiser/ar/tests.yml?branch=main&label=Tests&style=for-the-badge"></a>
     <a href="https://github.com/erikgeiser/ar/actions?workflow=Check"><img alt="GitHub Action: Check" src="https://img.shields.io/github/actions/workflow/status/erikgeiser/ar/check.yml?branch=main&label=Check&style=for-the-badge"></a>
     <a href="/LICENSE"><img alt="Software License" src="https://img.shields.io/badge/license-MIT-brightgreen.svg?style=for-the-badge"></a>
-
   </p>
 </p>
 
@@ -41,6 +40,7 @@ header, err := arReader.Next()
 if err != nil {
   return err
 }
+
 // read the file content that belongs to the header that was returned by the
 // previous Next() call (io.ReadAll calls arReader.Read)
 content, err := io.ReadAll(arReader)
