@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -81,6 +82,101 @@ func TestReader(t *testing.T) {
 	if !bytes.Equal(secondContent, expectedSecondContent) {
 		t.Fatalf("second content mismatch: got %q, expected %q",
 			string(secondContent), string(expectedSecondContent))
+	}
+}
+
+func TestReaderTruncatedMember(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		body string
+		skip bool
+	}{
+		{"read empty body", "", false},
+		{"read partial body", "ab", false},
+		{"skip empty body", "", true},
+		{"skip partial body", "ab", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := GlobalHeader + rawMemberHeader("file", 4) + tc.body
+
+			r, err := NewReader(strings.NewReader(archive))
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			_, err = r.Next()
+			if err != nil {
+				t.Fatalf("read header: %v", err)
+			}
+
+			if tc.skip {
+				_, err = r.Next()
+				if !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("skip truncated body: got %v, want unexpected EOF", err)
+				}
+
+				return
+			}
+
+			body, err := io.ReadAll(r)
+			if !errors.Is(err, io.ErrUnexpectedEOF) || string(body) != tc.body {
+				t.Fatalf("read truncated body: got (%q, %v), want (%q, unexpected EOF)", body, err, tc.body)
+			}
+		})
+	}
+}
+
+func TestReaderDataAndEOF(t *testing.T) {
+	t.Parallel()
+
+	// The complete odd-sized body arrives together with EOF, with no final padding.
+	const body = "abc"
+
+	archive := GlobalHeader + rawMemberHeader("file", int64(len(body))) + body
+	src := iotest.DataErrReader(strings.NewReader(archive))
+
+	r, err := NewReader(src)
+	if err != nil {
+		t.Fatalf("new reader: %v", err)
+	}
+
+	_, err = r.Next()
+	if err != nil {
+		t.Fatalf("read header: %v", err)
+	}
+
+	data, err := io.ReadAll(r)
+	if err != nil || string(data) != body {
+		t.Fatalf("read body: got (%q, %v), want (%q, nil)", data, err, body)
+	}
+
+	_, err = r.Next()
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("after complete body with missing final padding: got %v, want EOF", err)
+	}
+}
+
+func TestReaderTruncatedNameMetadata(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"//", "#1/4"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, err := NewReader(strings.NewReader(GlobalHeader + rawMemberHeader(name, 4)))
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			_, err = r.Next()
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("read header with missing name metadata: got %v, want unexpected EOF", err)
+			}
+		})
 	}
 }
 

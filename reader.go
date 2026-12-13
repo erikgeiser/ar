@@ -69,17 +69,33 @@ func NewReader(r io.Reader) (*Reader, error) {
 // before the previous file is completely read, the remaining bytes of the
 // previous file will be skipped automatically.
 func (r *Reader) Next() (*Header, error) {
-	// skip unread bytes of previous entry and padding if necessary
-	if r.expectPadding || r.remainingSize > 0 {
-		_, err := io.CopyN(io.Discard,
-			r.r, r.remainingSize+boolToInt64(r.expectPadding))
+	if r.remainingSize > 0 {
+		n, err := io.CopyN(io.Discard, r.r, r.remainingSize)
+		r.remainingSize -= n
+
 		if err != nil {
-			return nil, fmt.Errorf("skip to next header: %w", err)
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+
+			return nil, fmt.Errorf("skip unread member data: %w", err)
 		}
 	}
 
-	r.remainingSize = 0
-	r.expectPadding = false
+	if r.expectPadding {
+		_, err := io.CopyN(io.Discard, r.r, 1)
+		if errors.Is(err, io.EOF) {
+			r.expectPadding = false
+
+			return nil, io.EOF
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("skip member padding: %w", err)
+		}
+
+		r.expectPadding = false
+	}
 
 	var hdr Header
 
@@ -107,11 +123,11 @@ func (r *Reader) Read(buffer []byte) (n int, err error) {
 	}
 
 	n, err = r.r.Read(buffer)
-	if err != nil {
-		return n, err
-	}
-
 	r.remainingSize -= int64(n)
+
+	if r.remainingSize > 0 && errors.Is(err, io.EOF) {
+		err = io.ErrUnexpectedEOF
+	}
 
 	return n, err
 }
@@ -164,6 +180,10 @@ func (r *Reader) readGNUNameTable(size int64) error {
 
 	_, err := io.ReadFull(r.r, r.gnuNameBuffer)
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+
 		return fmt.Errorf("read GNU name table: %w", err)
 	}
 
@@ -234,6 +254,10 @@ func (r *Reader) parseExtendedName(hdr *Header) error {
 
 		_, err = io.ReadFull(r.r, nameBuffer)
 		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+
 			return fmt.Errorf("read BSD extended name: %w", err)
 		}
 
@@ -337,12 +361,4 @@ func unpackString(field []byte) string {
 
 func extractFromByteField(field []byte) string {
 	return strings.TrimRight(string(field), " ")
-}
-
-func boolToInt64(b bool) int64 {
-	if b {
-		return 1
-	}
-
-	return 0
 }
