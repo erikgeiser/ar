@@ -29,9 +29,8 @@ const (
 	// UnknownSize signals that an ar entry's size is not known before writing
 	// it. If Header.Size holds UnknownSize, Writer will automatically determine
 	// the size and record it in the archive when finalizing the entry. If the
-	// underlying writer is not an *os.File (or does not implement Write,
-	// WriteAt and Seek), this requires the Writer to buffer the file content in
-	// memory.
+	// underlying writer does not support seeking and writing at offsets, the
+	// Writer buffers the file content in memory.
 	UnknownSize = math.MaxInt64
 )
 

@@ -3,6 +3,7 @@ package ar
 import (
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 )
 
@@ -26,18 +27,28 @@ type Writer interface {
 	// count and an error if the underlying output accepts only part of the data.
 	Write(data []byte) (int, error)
 
-	// Close ensures that the complete ar content is flushed. If no members have
-	// been written, it writes the global header for an empty archive.
+	// Close finishes writing the archive. If no members have been written, it
+	// writes the global header for an empty archive. It does not close, flush,
+	// or sync the underlying output.
 	Close() error
 }
 
 // NewWriter creates a new ar Writer that supports optional automatic file size
-// correction (see Header.Size). If the provided writer is not an *os.File (or
-// does not implement Seek, Write and WriteAt), auto-correcting the file size
-// requires Writer to buffer the file content in memory.
+// correction (see Header.Size). It can update the size in the preceding header
+// without buffering the data if the output is a regular *os.File or another
+// writer that supports Seek and WriteAt. Other outputs buffer members of
+// unknown size in memory.
 func NewWriter(w io.Writer) Writer {
-	f, ok := w.(fileLike)
-	if ok {
+	if f, ok := w.(*os.File); ok {
+		// Pipes and devices have these methods too, but may not support seeking
+		// or writing at an offset.
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			return &defaultWriter{w: w}
+		}
+	}
+
+	if f, ok := w.(fileLike); ok {
 		return &fileWriter{f: f}
 	}
 

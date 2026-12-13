@@ -35,6 +35,92 @@ func TestNewWriterDefault(t *testing.T) {
 	}
 }
 
+func TestWriterDevNull(t *testing.T) {
+	t.Parallel()
+
+	f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open null device: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = f.Close()
+	})
+
+	empty := NewWriter(f)
+
+	err = empty.Close()
+	if err != nil {
+		t.Fatalf("close empty archive on null device: %v", err)
+	}
+
+	const body = "abc"
+
+	w := NewWriter(f)
+	for _, size := range []int64{int64(len(body)), UnknownSize} {
+		err = w.WriteHeader(&Header{Name: "entry", Size: size})
+		if err != nil {
+			t.Fatalf("write header with size %d to null device: %v", size, err)
+		}
+
+		n, err := w.Write([]byte(body))
+		if n != len(body) || err != nil {
+			t.Fatalf("write to null device: got (%d, %v), want (%d, nil)", n, err, len(body))
+		}
+	}
+
+	err = w.Close()
+	if err != nil {
+		t.Fatalf("close archive on null device: %v", err)
+	}
+}
+
+func TestWriterPipeUnknownSize(t *testing.T) {
+	t.Parallel()
+
+	src, dst, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("open pipe: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_ = src.Close()
+		_ = dst.Close()
+	})
+
+	w := NewWriter(dst)
+
+	err = w.WriteHeader(&Header{Name: "entry", ModTime: time.Unix(0, 0), Mode: 0o644, Size: UnknownSize})
+	if err != nil {
+		t.Fatalf("write header to pipe: %v", err)
+	}
+
+	_, err = w.Write([]byte("abc"))
+	if err != nil {
+		t.Fatalf("write to pipe: %v", err)
+	}
+
+	err = w.Close()
+	if err != nil {
+		t.Fatalf("close archive on pipe: %v", err)
+	}
+
+	err = dst.Close()
+	if err != nil {
+		t.Fatalf("close pipe writer: %v", err)
+	}
+
+	data, err := io.ReadAll(src)
+	if err != nil {
+		t.Fatalf("read archive from pipe: %v", err)
+	}
+
+	want := GlobalHeader + rawMemberHeader("entry", 3) + "abc\n"
+	if string(data) != want {
+		t.Fatalf("archive from pipe: got %q, want %q", data, want)
+	}
+}
+
 func TestWriterEmptyArchive(t *testing.T) {
 	t.Parallel()
 

@@ -99,18 +99,18 @@ using the helper functions `NewHeaderFromFile` and `NewHeaderFromFileInfo`.
 
 If writing to the underlying output fails, discard the archive rather than
 retrying or resuming it. Check the error from `Close`, too: when writing an
-entry of unknown size to a non-seekable output, buffered data may not reach
-the output until the next `WriteHeader` or `Close` call.
+entry of unknown size to a non-seekable output, buffered data may not reach the
+output until the next `WriteHeader` or `Close` call. `Close` does not close,
+flush, or sync the underlying output. If you need disk durability, call
+`file.Sync()` yourself after the archive writer closes successfully.
 
 ### Caveats for automatic file size determination:
 
-- If the underlying `io.Writer` is an `*os.File` or if it at least implements
-  `io.WriterAt` and `io.Seek`, automatic file size determination has a negligible
-  performance impact.
-- If the underlying `io.Writer` is not an `*os.File` and if it does not
-  implement `WriteAt` and `io.Seek`, the header and file content will be
-  buffered in memory until the next `ar` entry is started or `Close` is called
-  if automatic file size determination is enabled.
+- A regular `*os.File` or another writer that supports `Seek` and `WriteAt` lets
+  the writer patch the size without buffering the member.
+- Other outputs, including pipes and devices such as `/dev/null`, buffer members
+  of unknown size in memory until the next `WriteHeader` or `Close` call.
+  Members with a known size are written directly.
 
 ### Long file names
 

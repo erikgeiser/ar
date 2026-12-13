@@ -142,15 +142,5 @@ func (w *fileWriter) Close() error {
 		return err
 	}
 
-	err = w.finalizeEntry()
-	if err != nil {
-		return err
-	}
-
-	f, ok := w.f.(*os.File)
-	if !ok {
-		return nil
-	}
-
-	return f.Sync()
+	return w.finalizeEntry()
 }
