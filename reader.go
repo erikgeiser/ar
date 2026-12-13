@@ -315,7 +315,7 @@ func parseTraditionalHeader(hdr *Header, rawHeader []byte) (err error) {
 	hdr.GID = gid
 	offset += gidFieldSize
 
-	hdr.Mode, err = unpackOctal(rawHeader[offset : offset+modeFieldSize])
+	hdr.Mode, err = unpackMode(rawHeader[offset : offset+modeFieldSize])
 	if err != nil {
 		return fmt.Errorf("parse mode: %w", err)
 	}
@@ -343,8 +343,8 @@ func unpackUint64(field []byte) (int64, error) {
 	return strconv.ParseInt(fieldString, 10, 64)
 }
 
-func unpackOctal(field []byte) (uint32, error) {
-	octalStr := strings.TrimPrefix(extractFromByteField(field), "100")
+func unpackMode(field []byte) (uint32, error) {
+	octalStr := extractFromByteField(field)
 	if octalStr == "" {
 		return 0, nil // GNU file name lookup tables leave the field empty
 	}
@@ -354,7 +354,7 @@ func unpackOctal(field []byte) (uint32, error) {
 		return 0, fmt.Errorf("parse int: %w", err)
 	}
 
-	return uint32(i), nil
+	return uint32(i) & unixPermissionMask, nil
 }
 
 func unpackString(field []byte) string {

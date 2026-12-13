@@ -203,6 +203,9 @@ func TestWriterModeField(t *testing.T) {
 		{0, "100000  "},
 		{0o7, "100007  "},
 		{0o644, "100644  "},
+		{0o4755, "104755  "},
+		{0o2755, "102755  "},
+		{0o1000, "101000  "},
 	} {
 		var buf bytes.Buffer
 
@@ -265,6 +268,7 @@ func TestWriterRejectsInvalidHeaderBeforeOutput(t *testing.T) {
 				{Name: "bad_gid", Size: UnknownSize, GID: 1_000_000},
 				{Name: "negative", Size: -1},
 				{Name: "oversize", Size: maxSize + 1},
+				{Name: "mode_with_file_type", Mode: 0o10000},
 				{Name: "extended size overflow", Size: maxSize},
 			}
 

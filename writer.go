@@ -89,6 +89,10 @@ func encodeHeader(hdr *Header) ([HeaderSize]byte, error) {
 		size += int64(nameSize)
 	}
 
+	if hdr.Mode&^unixPermissionMask != 0 {
+		return raw, fmt.Errorf("invalid file mode %#o: only Unix permission and special bits are allowed", hdr.Mode)
+	}
+
 	var offset int
 
 	for _, field := range []struct {
@@ -100,7 +104,7 @@ func encodeHeader(hdr *Header) ([HeaderSize]byte, error) {
 		{"mod time", strconv.FormatInt(hdr.ModTime.Unix(), 10), modTimeFieldSize},
 		{"UID", strconv.FormatInt(hdr.UID, 10), uidFieldSize},
 		{"GID", strconv.FormatInt(hdr.GID, 10), gidFieldSize},
-		{"file mode", fmt.Sprintf("100%03o", hdr.Mode), modeFieldSize},
+		{"file mode", strconv.FormatUint(uint64(unixRegularFileMode|hdr.Mode), 8), modeFieldSize},
 		{"file size", strconv.FormatInt(size, 10), sizeFieldSize},
 	} {
 		err := packString(raw[offset:offset+field.width], field.value)

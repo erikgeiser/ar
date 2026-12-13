@@ -6,9 +6,33 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"testing"
+	"testing/fstest"
 	"time"
 )
+
+func TestNewHeaderFromFileInfoMode(t *testing.T) {
+	t.Parallel()
+
+	files := fstest.MapFS{
+		"setuid": {Mode: 0o751 | fs.ModeSetuid},
+		"setgid": {Mode: 0o750 | fs.ModeSetgid},
+		"sticky": {Mode: 0o755 | fs.ModeSticky},
+	}
+
+	for name, want := range map[string]uint32{"setuid": 0o4751, "setgid": 0o2750, "sticky": 0o1755} {
+		info, err := fs.Stat(files, name)
+		if err != nil {
+			t.Fatalf("stat %s: %v", name, err)
+		}
+
+		if got := NewHeaderFromFileInfo(info).Mode; got != want {
+			t.Errorf("mode for %s: got %#o, want %#o", name, got, want)
+		}
+	}
+}
 
 func ExampleNewWriter() {
 	// Open a file to copy into the archive.

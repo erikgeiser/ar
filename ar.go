@@ -64,6 +64,12 @@ const (
 
 	maxSize = 9999999999
 
+	unixRegularFileMode = 0o100000
+	unixPermissionMask  = 0o7777
+	unixSetuid          = 0o4000
+	unixSetgid          = 0o2000
+	unixSticky          = 0o1000
+
 	padding                    = '\n'
 	bsdExtendedFormatPrefix    = "#1/"
 	gnuExtendedFormatNameTable = "//"
@@ -95,7 +101,9 @@ type Header struct {
 	UID int64
 	// GID holds the file owner's GID.
 	GID int64
-	// Mode holds the file's mode.
+	// Mode holds Unix permission bits, including setuid, setgid, and sticky
+	// bits (0o0000 through 0o7777). It does not include file-type bits or Go's
+	// fs.FileMode flags. The Writer encodes members as regular files.
 	Mode uint32
 	// Size holds the file size of up to 9999999999 bytes. If Size is
 	// UnknownSize, the file size will be automatically determined by the actual
@@ -129,10 +137,25 @@ func NewHeaderFromFile(fileName string) (*Header, error) {
 // NewHeaderFromFileInfo creates an ar header based on the provided fs.FileInfo
 // as returned for example by os.Stat.
 func NewHeaderFromFileInfo(stat fs.FileInfo) *Header {
+	fileMode := stat.Mode()
+	mode := uint32(fileMode.Perm())
+
+	if fileMode&fs.ModeSetuid != 0 {
+		mode |= unixSetuid
+	}
+
+	if fileMode&fs.ModeSetgid != 0 {
+		mode |= unixSetgid
+	}
+
+	if fileMode&fs.ModeSticky != 0 {
+		mode |= unixSticky
+	}
+
 	return &Header{
 		Name:    stat.Name(),
 		ModTime: stat.ModTime(),
-		Mode:    uint32(stat.Mode()),
+		Mode:    mode,
 		Size:    stat.Size(),
 	}
 }

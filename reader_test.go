@@ -551,8 +551,46 @@ func TestReadLargeMemberHeader(t *testing.T) {
 	}
 }
 
+func TestReaderModeField(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		raw  string
+		want uint32
+	}{
+		{"100000", 0},
+		{"100644", 0o644},
+		{"104755", 0o4755},
+		{"102755", 0o2755},
+		{"101000", 0o1000},
+		{"4755", 0o4755},
+		{"1000", 0o1000},
+		{"", 0},
+	} {
+		archive := GlobalHeader + rawMemberHeaderWithMode("file", 0, tc.raw)
+
+		r, err := NewReader(strings.NewReader(archive))
+		if err != nil {
+			t.Fatalf("new reader: %v", err)
+		}
+
+		hdr, err := r.Next()
+		if err != nil {
+			t.Fatalf("read header with mode %q: %v", tc.raw, err)
+		}
+
+		if hdr.Mode != tc.want {
+			t.Errorf("mode field %q: got %#o, want %#o", tc.raw, hdr.Mode, tc.want)
+		}
+	}
+}
+
 func rawMemberHeader(name string, size int64) string {
-	return fmt.Sprintf("%-16s%-12d%-6d%-6d%-8s%-10d%s", name, 0, 0, 0, "100644", size, HeaderTerminator)
+	return rawMemberHeaderWithMode(name, size, "100644")
+}
+
+func rawMemberHeaderWithMode(name string, size int64, mode string) string {
+	return fmt.Sprintf("%-16s%-12d%-6d%-6d%-8s%-10d%s", name, 0, 0, 0, mode, size, HeaderTerminator)
 }
 
 func TestReadGNUNameExtension(t *testing.T) {
