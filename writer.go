@@ -14,7 +14,8 @@ type Writer interface {
 	// WriteHeader writes the file entry header and if necessary the global ar
 	// header. By setting Header.Size == UnknownSize, the file size will be
 	// auto-corrected. File names longer than 16 characters will be written
-	// using BSD file name extension.
+	// using BSD file name extension. The Writer takes a copy of the header;
+	// callers may reuse it after WriteHeader returns.
 	WriteHeader(*Header) error
 
 	// Write writes the actual file content corresponding to the file header that

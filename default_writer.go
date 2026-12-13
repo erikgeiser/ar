@@ -34,9 +34,10 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 		return fmt.Errorf("finalize previous entry: %w", err)
 	}
 
-	w.currentHeader = hdr
+	header := *hdr
+	w.currentHeader = &header
 
-	if hdr.Size == UnknownSize { // auto-correcting (buffered) mode
+	if header.Size == UnknownSize { // auto-correcting (buffered) mode
 		// prepare a buffer for the data and flush it later in the next
 		// finalizeEntry call together with the corrected header
 		w.currentBuffer = &bytes.Buffer{}
@@ -46,7 +47,7 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 
 	// in direct mode the file size has to be tracked but no buffer is needed
 	w.currentBuffer = nil
-	w.remainingBytes = hdr.Size
+	w.remainingBytes = header.Size
 
 	return writeHeader(w.w, w.currentHeader)
 }

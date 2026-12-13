@@ -95,6 +95,7 @@ if err != nil {
 
 When adding actual files to the `ar` archive, the header can be easily populated
 using the helper functions `NewHeaderFromFile` and `NewHeaderFromFileInfo`.
+`WriteHeader` copies the header, so you can reuse it for later entries.
 
 ### Caveats for automatic file size determination:
 

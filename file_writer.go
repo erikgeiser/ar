@@ -44,9 +44,10 @@ func (w *fileWriter) WriteHeader(hdr *Header) error {
 		return fmt.Errorf("finalize previous entry: %w", err)
 	}
 
-	w.currentHeader = hdr
+	header := *hdr
+	w.currentHeader = &header
 
-	if hdr.Size == UnknownSize { // auto-correcting mode
+	if header.Size == UnknownSize { // auto-correcting mode
 		// calculate the offset of the size field in the header which has to be
 		// corrected later
 		headerOffset, err := w.f.Seek(0, io.SeekCurrent)
@@ -58,7 +59,7 @@ func (w *fileWriter) WriteHeader(hdr *Header) error {
 			modTimeFieldSize + uidFieldSize + gidFieldSize + modeFieldSize)
 	}
 
-	return writeHeader(w.f, hdr)
+	return writeHeader(w.f, w.currentHeader)
 }
 
 func (w *fileWriter) Write(data []byte) (int, error) {

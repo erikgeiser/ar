@@ -2,6 +2,8 @@ package ar
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"testing"
 )
@@ -29,6 +31,107 @@ func TestNewWriterDefault(t *testing.T) {
 	dw, ok := w.(*defaultWriter)
 	if !ok {
 		t.Fatalf("NewWriter returned %T instead of %T", w, dw)
+	}
+}
+
+func TestWriterReusesHeader(t *testing.T) {
+	t.Parallel()
+
+	for _, seekable := range []bool{false, true} {
+		for _, unknownSize := range []bool{false, true} {
+			name := "stream"
+			if seekable {
+				name = "file"
+			}
+
+			if unknownSize {
+				name += "/unknown-size"
+			} else {
+				name += "/known-size"
+			}
+
+			t.Run(name, func(t *testing.T) {
+				var (
+					buf bytes.Buffer
+					dst io.Writer = &buf
+					f   *os.File
+				)
+
+				if seekable {
+					f = tempFile(t)
+					dst = f
+				}
+
+				entries := []struct{ name, body string }{{"first", "abc"}, {"second", "de"}}
+				w := NewWriter(dst)
+
+				var hdr Header
+				for i, entry := range entries {
+					hdr.Name, hdr.Size = entry.name, int64(len(entry.body))
+					if i == 0 && unknownSize {
+						hdr.Size = UnknownSize
+					}
+
+					err := w.WriteHeader(&hdr)
+					if err != nil {
+						t.Fatalf("write header for %s: %v", entry.name, err)
+					}
+
+					_, err = w.Write([]byte(entry.body))
+					if err != nil {
+						t.Fatalf("write body for %s: %v", entry.name, err)
+					}
+				}
+
+				err := w.Close()
+				if err != nil {
+					t.Fatalf("close: %v", err)
+				}
+
+				// Check the padding byte itself, not just whether our reader skips it.
+				archive := buf.Bytes()
+
+				if f != nil {
+					var err error
+
+					archive, err = os.ReadFile(f.Name())
+					if err != nil {
+						t.Fatalf("read archive: %v", err)
+					}
+				}
+
+				padOffset := len(GlobalHeader) + HeaderSize + len(entries[0].body)
+				if len(archive) <= padOffset || archive[padOffset] != '\n' {
+					t.Fatal("first entry is missing its alignment byte")
+				}
+
+				r, err := NewReader(bytes.NewReader(archive))
+				if err != nil {
+					t.Fatalf("open archive: %v", err)
+				}
+
+				for _, want := range entries {
+					got, err := r.Next()
+					if err != nil {
+						t.Fatalf("read header for %s: %v", want.name, err)
+					}
+
+					if got.Name != want.name || got.Size != int64(len(want.body)) {
+						t.Fatalf("got header (%q, %d), want (%q, %d)", got.Name, got.Size, want.name, len(want.body))
+					}
+
+					body, err := io.ReadAll(r)
+					if err != nil || string(body) != want.body {
+						t.Fatalf("read %s: got (%q, %v), want (%q, nil)", want.name, body, err, want.body)
+					}
+				}
+
+				_, err = r.Next()
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("after last entry: got %v, want EOF", err)
+				}
+			})
+		}
 	}
 }
 
