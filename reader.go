@@ -99,15 +99,15 @@ func (r *Reader) Next() (*Header, error) {
 
 	var hdr Header
 
-	err := r.parseHeader(&hdr)
+	onDiskSize, err := r.parseHeader(&hdr)
 	if err != nil {
 		return nil, fmt.Errorf("parse header: %w", err)
 	}
 
 	r.remainingSize = hdr.Size
 
-	// announce padding
-	r.expectPadding = hdr.Size%2 != 0 //nolint:mnd
+	// alignment includes any BSD extended name stored before the body.
+	r.expectPadding = onDiskSize%2 != 0 //nolint:mnd
 
 	return &hdr, nil
 }
@@ -137,16 +137,17 @@ var (
 	gnuExtendedNameRE = regexp.MustCompile(`^\/(\d+)$`)
 )
 
-func (r *Reader) parseHeader(hdr *Header) error {
+// parseHeader returns the member size before removing any BSD extended name.
+func (r *Reader) parseHeader(hdr *Header) (int64, error) {
 	for {
 		_, err := io.ReadFull(r.r, r.headerBuffer)
 		if err != nil {
-			return fmt.Errorf("read header: %w", err)
+			return 0, fmt.Errorf("read header: %w", err)
 		}
 
 		err = parseTraditionalHeader(hdr, r.headerBuffer)
 		if err != nil {
-			return err
+			return 0, err
 		}
 
 		if r.DisableGnuExtensions || hdr.Name != gnuExtendedFormatNameTable {
@@ -155,15 +156,16 @@ func (r *Reader) parseHeader(hdr *Header) error {
 
 		err = r.readGNUNameTable(hdr.Size)
 		if err != nil {
-			return err
+			return 0, err
 		}
 	}
 
+	onDiskSize := hdr.Size
 	if r.DisableBSDExtensions && r.DisableGnuExtensions {
-		return nil
+		return onDiskSize, nil
 	}
 
-	return r.parseExtendedName(hdr)
+	return onDiskSize, r.parseExtendedName(hdr)
 }
 
 func (r *Reader) readGNUNameTable(size int64) error {

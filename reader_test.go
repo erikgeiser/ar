@@ -319,6 +319,66 @@ func TestReadBSDNameExtension(t *testing.T) {
 	}
 }
 
+func TestReadBSDNameExtensionPadding(t *testing.T) {
+	t.Parallel()
+
+	const name = "abcde"
+
+	for _, tc := range []struct {
+		name string
+		body string
+		pad  string
+		skip bool
+	}{
+		{"read member with padding", "abcd", "\n", false},
+		{"read member without padding", "abc", "", false},
+		{"skip member with padding", "abcd", "\n", true},
+		{"skip member without padding", "abc", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			archive := GlobalHeader + rawMemberHeader("#1/5", int64(len(name)+len(tc.body))) + name + tc.body + tc.pad +
+				rawMemberHeader("next", 2) + "ok"
+
+			r, err := NewReader(strings.NewReader(archive))
+			if err != nil {
+				t.Fatalf("new reader: %v", err)
+			}
+
+			hdr, err := r.Next()
+			if err != nil {
+				t.Fatalf("read BSD member header: %v", err)
+			}
+
+			if hdr.Name != name || hdr.Size != int64(len(tc.body)) {
+				t.Fatalf("BSD member: got (%q, %d), want (%q, %d)", hdr.Name, hdr.Size, name, len(tc.body))
+			}
+
+			if !tc.skip {
+				body, err := io.ReadAll(r)
+				if err != nil || string(body) != tc.body {
+					t.Fatalf("read BSD member: got (%q, %v), want (%q, nil)", body, err, tc.body)
+				}
+			}
+
+			hdr, err = r.Next()
+			if err != nil {
+				t.Fatalf("read following header: %v", err)
+			}
+
+			if hdr.Name != "next" || hdr.Size != 2 {
+				t.Fatalf("following member: got (%q, %d), want (next, 2)", hdr.Name, hdr.Size)
+			}
+
+			body, err := io.ReadAll(r)
+			if err != nil || string(body) != "ok" {
+				t.Fatalf("read following member: got (%q, %v), want (ok, nil)", body, err)
+			}
+		})
+	}
+}
+
 func TestReadBSDNameExtensionDisabled(t *testing.T) {
 	t.Parallel()
 
