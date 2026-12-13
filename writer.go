@@ -23,8 +23,9 @@ type Writer interface {
 
 	// Write writes the actual file content corresponding to the file header that
 	// was previously written using WriteHeader. An ar file can be written in
-	// multiple consecutive Write calls. Write can return both a positive byte
-	// count and an error if the underlying output accepts only part of the data.
+	// multiple consecutive Write calls. For a known-size member, the Write
+	// that completes its body also writes any required alignment byte. The
+	// returned count is for data only, and may be positive even on error.
 	Write(data []byte) (int, error)
 
 	// Close finishes writing the archive. If no members have been written, it
@@ -143,6 +144,26 @@ func writeHeader(w io.Writer, raw [HeaderSize]byte, hdr *Header) error {
 		if err != nil {
 			return fmt.Errorf("write BSD extended file name: %w", err)
 		}
+	}
+
+	return nil
+}
+
+// writePadding aligns a member to an even offset. The BSD extended names
+// emitted by this package have even length, so the body and member sizes
+// require the same padding.
+func writePadding(w io.Writer, size int64) error {
+	if size%2 == 0 {
+		return nil
+	}
+
+	n, err := w.Write([]byte{padding})
+	if err == nil && n != 1 {
+		err = io.ErrShortWrite
+	}
+
+	if err != nil {
+		return fmt.Errorf("add alignment byte: %w", err)
 	}
 
 	return nil

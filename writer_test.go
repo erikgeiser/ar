@@ -403,6 +403,108 @@ func TestWriterRejectsInvalidHeaderBeforeOutput(t *testing.T) {
 	}
 }
 
+func TestWriterKnownSizePadding(t *testing.T) {
+	t.Parallel()
+
+	for _, backend := range []string{"stream", "file"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			var dst io.Writer = &buf
+
+			contents := buf.String
+
+			if backend == "file" {
+				f := tempFile(t)
+				dst = f
+				contents = func() string {
+					return string(readFile(t, f.Name()))
+				}
+			}
+
+			w := NewWriter(dst)
+
+			err := w.WriteHeader(&Header{Name: "entry", ModTime: time.Unix(0, 0), Mode: 0o644, Size: 3})
+			if err != nil {
+				t.Fatalf("write header: %v", err)
+			}
+
+			want := GlobalHeader + rawMemberHeader("entry", 3)
+
+			for _, chunk := range []struct{ data, output string }{{"a", "a"}, {"bc", "bc\n"}, {"", ""}} {
+				n, err := w.Write([]byte(chunk.data))
+				if err != nil || n != len(chunk.data) {
+					t.Fatalf("write %q: got (%d, %v), want (%d, nil)", chunk.data, n, err, len(chunk.data))
+				}
+
+				want += chunk.output
+				if got := contents(); got != want {
+					t.Fatalf("archive after writing %q: got %q, want %q", chunk.data, got, want)
+				}
+			}
+
+			err = w.Close()
+			if err != nil {
+				t.Fatalf("close: %v", err)
+			}
+
+			if got := contents(); got != want {
+				t.Fatalf("archive after Close: got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestWriterKnownSizePaddingError(t *testing.T) {
+	t.Parallel()
+
+	outputErr := errors.New("alignment write failed")
+
+	for _, backend := range []string{"stream", "file"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+
+			var dst io.Writer = &buf
+
+			failPadding := writerFunc(func(p []byte) (int, error) {
+				if bytes.Equal(p, []byte{padding}) {
+					return 0, outputErr
+				}
+
+				return dst.Write(p)
+			})
+
+			var out io.Writer = failPadding
+
+			if backend == "file" {
+				f := tempFile(t)
+				dst = f
+				out = struct {
+					io.Writer
+					io.Seeker
+					io.WriterAt
+				}{failPadding, f, f}
+			}
+
+			w := NewWriter(out)
+
+			err := w.WriteHeader(&Header{Name: "entry", Size: 3})
+			if err != nil {
+				t.Fatalf("write header: %v", err)
+			}
+
+			n, err := w.Write([]byte("abc"))
+			if n != 3 || !errors.Is(err, outputErr) {
+				t.Fatalf("final write: got (%d, %v), want (3, %v)", n, err, outputErr)
+			}
+		})
+	}
+}
+
 func TestStreamWriterOutputError(t *testing.T) {
 	t.Parallel()
 
@@ -416,7 +518,7 @@ func TestStreamWriterOutputError(t *testing.T) {
 	}{
 		{"partial direct write", 2, "ab", 1},
 		{"partial buffered flush", UnknownSize, "ab", 1},
-		{"alignment write", 3, "abc", 3},
+		{"buffered alignment write", UnknownSize, "abc", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

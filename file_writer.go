@@ -84,6 +84,10 @@ func (w *fileWriter) Write(data []byte) (int, error) {
 
 	w.currentEntrySize += int64(n)
 
+	if n > 0 && w.currentHeader.Size != UnknownSize && w.currentEntrySize == w.currentHeader.Size {
+		return n, writePadding(w.f, w.currentEntrySize)
+	}
+
 	return n, nil
 }
 
@@ -112,6 +116,11 @@ func (w *fileWriter) finalizeEntry() error {
 		if err != nil {
 			return fmt.Errorf("correcting file size: %w", err)
 		}
+
+		err = writePadding(w.f, w.currentEntrySize)
+		if err != nil {
+			return err
+		}
 	default: // direct mode
 		// check if the advertised file size was written
 		if w.currentEntrySize != w.currentHeader.Size {
@@ -119,13 +128,6 @@ func (w *fileWriter) finalizeEntry() error {
 				"%d bytes missing for file %s of size %d: %w",
 				w.currentHeader.Size-w.currentEntrySize, w.currentHeader.Name,
 				w.currentHeader.Size, ErrWriteTooShort)
-		}
-	}
-
-	if w.currentEntrySize%2 == 1 {
-		_, err := w.f.Write([]byte{padding})
-		if err != nil {
-			return fmt.Errorf("add alignment byte: %w", err)
 		}
 	}
 
