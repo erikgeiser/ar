@@ -28,6 +28,13 @@ type fileLike interface {
 var _ fileLike = &os.File{} // ensure *os.File implements fileLike
 
 func (w *fileWriter) WriteHeader(hdr *Header) error {
+	header := *hdr
+
+	raw, err := encodeHeader(&header)
+	if err != nil {
+		return err
+	}
+
 	// emit a global header before writing the first header
 	if !w.emittedGlobalHeader {
 		err := writeGlobalHeader(w.f)
@@ -40,12 +47,11 @@ func (w *fileWriter) WriteHeader(hdr *Header) error {
 
 	// ensure that the previous entry is completely finished and padding is
 	// applied
-	err := w.finalizeEntry()
+	err = w.finalizeEntry()
 	if err != nil {
 		return fmt.Errorf("finalize previous entry: %w", err)
 	}
 
-	header := *hdr
 	w.currentHeader = &header
 
 	if header.Size == UnknownSize { // auto-correcting mode
@@ -60,7 +66,7 @@ func (w *fileWriter) WriteHeader(hdr *Header) error {
 			modTimeFieldSize + uidFieldSize + gidFieldSize + modeFieldSize)
 	}
 
-	return writeHeader(w.f, w.currentHeader)
+	return writeHeader(w.f, raw, &header)
 }
 
 func (w *fileWriter) Write(data []byte) (int, error) {
@@ -100,13 +106,14 @@ func (w *fileWriter) finalizeEntry() error {
 			w.currentEntrySize += int64(w.currentHeader.extendedNameSize())
 		}
 
-		newSize, err := expandToByteField(strconv.FormatInt(w.currentEntrySize, 10),
-			sizeFieldSize)
+		var newSize [sizeFieldSize]byte
+
+		err := packString(newSize[:], strconv.FormatInt(w.currentEntrySize, 10))
 		if err != nil {
 			return fmt.Errorf("pack actual file size: %w", err)
 		}
 
-		_, err = w.f.WriteAt(newSize, w.currentEntrySizeOffset)
+		_, err = w.f.WriteAt(newSize[:], w.currentEntrySizeOffset)
 		if err != nil {
 			return fmt.Errorf("correcting file size: %w", err)
 		}

@@ -18,6 +18,13 @@ type defaultWriter struct {
 var _ Writer = &defaultWriter{}
 
 func (w *defaultWriter) WriteHeader(hdr *Header) error {
+	header := *hdr
+
+	raw, err := encodeHeader(&header)
+	if err != nil {
+		return err
+	}
+
 	// emit a global header before writing the first header
 	if !w.emittedGlobalHeader {
 		err := writeGlobalHeader(w.w)
@@ -30,12 +37,11 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 
 	// ensure that the previous entry is completely finished and padding is
 	// applied
-	err := w.finalizeEntry()
+	err = w.finalizeEntry()
 	if err != nil {
 		return fmt.Errorf("finalize previous entry: %w", err)
 	}
 
-	header := *hdr
 	w.currentHeader = &header
 
 	if header.Size == UnknownSize { // auto-correcting (buffered) mode
@@ -50,7 +56,7 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 	w.currentBuffer = nil
 	w.remainingBytes = header.Size
 
-	return writeHeader(w.w, w.currentHeader)
+	return writeHeader(w.w, raw, &header)
 }
 
 func (w *defaultWriter) Write(data []byte) (int, error) {
@@ -84,15 +90,25 @@ func (w *defaultWriter) Write(data []byte) (int, error) {
 }
 
 func (w *defaultWriter) finalizeEntry() error {
-	switch {
-	case w.currentHeader == nil: // no entry yet
+	if w.currentHeader == nil {
 		return nil
-	case w.currentHeader.Size == UnknownSize: // auto-correcting (buffered) mode
-		// correct the file size
-		w.currentHeader.Size = int64(w.currentBuffer.Len())
+	}
+
+	size := w.currentHeader.Size
+
+	switch size {
+	case UnknownSize: // auto-correcting (buffered) mode
+		size = int64(w.currentBuffer.Len())
+		header := *w.currentHeader
+		header.Size = size
+
+		raw, err := encodeHeader(&header)
+		if err != nil {
+			return fmt.Errorf("encoding previous header: %w", err)
+		}
 
 		// now we can flush the corrected header and buffer
-		err := writeHeader(w.w, w.currentHeader)
+		err = writeHeader(w.w, raw, &header)
 		if err != nil {
 			return fmt.Errorf("flushing previous header: %w", err)
 		}
@@ -112,7 +128,7 @@ func (w *defaultWriter) finalizeEntry() error {
 	}
 
 	// add padding if necessary
-	if w.currentHeader.Size%2 == 1 {
+	if size%2 == 1 {
 		_, err := w.w.Write([]byte{padding})
 		if err != nil {
 			return fmt.Errorf("add alignment byte: %w", err)

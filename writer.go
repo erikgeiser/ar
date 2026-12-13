@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 )
 
 // Writer allows for sequential writing of an ar file by consecutively writing
@@ -17,7 +16,8 @@ type Writer interface {
 	// header. By setting Header.Size == UnknownSize, the file size will be
 	// auto-corrected. File names longer than 16 characters will be written
 	// using BSD file name extension. The Writer takes a copy of the header;
-	// callers may reuse it after WriteHeader returns.
+	// callers may reuse it after WriteHeader returns. If header validation fails,
+	// WriteHeader returns an error without writing any output.
 	WriteHeader(header *Header) error
 
 	// Write writes the actual file content corresponding to the file header that
@@ -49,62 +49,67 @@ func writeGlobalHeader(w io.Writer) error {
 	return err
 }
 
-func writeHeader(w io.Writer, hdr *Header) error {
-	isExtendedName := hdr.hasExtendedName()
+// encodeHeader validates and builds the fixed-size header without writing output.
+func encodeHeader(hdr *Header) ([HeaderSize]byte, error) {
+	var raw [HeaderSize]byte
 
 	name := hdr.Name
-	if isExtendedName {
-		// write BSD style placeholder for extended name
-		name = bsdExtendedFormatPrefix + strconv.Itoa(
-			hdr.extendedNameSize())
+	nameSize := 0
+
+	if hdr.hasExtendedName() {
+		nameSize = hdr.extendedNameSize()
+		name = bsdExtendedFormatPrefix + strconv.Itoa(nameSize)
 	}
 
-	err := packString(w, name, nameFieldSize)
-	if err != nil {
-		return fmt.Errorf("write file name: %w", err)
-	}
-
-	err = packUint64(w, hdr.ModTime.Unix(), modTimeFieldSize)
-	if err != nil {
-		return fmt.Errorf("write mod time: %w", err)
-	}
-
-	err = packUint64(w, hdr.UID, uidFieldSize)
-	if err != nil {
-		return fmt.Errorf("write UID: %w", err)
-	}
-
-	err = packUint64(w, hdr.GID, gidFieldSize)
-	if err != nil {
-		return fmt.Errorf("write GID: %w", err)
-	}
-
-	err = packOctal(w, hdr.Mode, modeFieldSize)
-	if err != nil {
-		return fmt.Errorf("write file mode: %w", err)
-	}
-
-	// write a valid size placeholder value in auto-correct mode
 	size := hdr.Size
-	if size == UnknownSize {
-		// extended file size will be accounted for in finalizeEntry
+
+	switch {
+	case size == UnknownSize:
+		// The actual size, including any extended name, is set at finalization.
 		size = maxSize
-	} else if isExtendedName {
-		size += int64(hdr.extendedNameSize())
+	case size < 0:
+		return raw, fmt.Errorf("negative file size: %d", size)
+	case size > maxSize-int64(nameSize):
+		return raw, fmt.Errorf("file size %d plus %d name bytes exceeds %d", size, nameSize, int64(maxSize))
+	default:
+		size += int64(nameSize)
 	}
 
-	err = packUint64(w, size, sizeFieldSize)
+	var offset int
+
+	for _, field := range []struct {
+		name  string
+		value string
+		width int
+	}{
+		{"file name", name, nameFieldSize},
+		{"mod time", strconv.FormatInt(hdr.ModTime.Unix(), 10), modTimeFieldSize},
+		{"UID", strconv.FormatInt(hdr.UID, 10), uidFieldSize},
+		{"GID", strconv.FormatInt(hdr.GID, 10), gidFieldSize},
+		{"file mode", fmt.Sprintf("100%03o", hdr.Mode), modeFieldSize},
+		{"file size", strconv.FormatInt(size, 10), sizeFieldSize},
+	} {
+		err := packString(raw[offset:offset+field.width], field.value)
+		if err != nil {
+			return raw, fmt.Errorf("pack %s: %w", field.name, err)
+		}
+
+		offset += field.width
+	}
+
+	copy(raw[offset:], HeaderTerminator)
+
+	return raw, nil
+}
+
+func writeHeader(w io.Writer, raw [HeaderSize]byte, hdr *Header) error {
+	_, err := w.Write(raw[:])
 	if err != nil {
-		return fmt.Errorf("write file size placeholder: %w", err)
+		return fmt.Errorf("write member header: %w", err)
 	}
 
-	err = packString(w, HeaderTerminator, len(HeaderTerminator))
-	if err != nil {
-		return fmt.Errorf("finishing header: %w", err)
-	}
-
-	if isExtendedName {
-		// add extended name at the beginning of the content
+	if hdr.hasExtendedName() {
+		// add the extended name at the beginning of the content.
 		_, err = w.Write(hdr.extendedNameBytes())
 		if err != nil {
 			return fmt.Errorf("write BSD extended file name: %w", err)
@@ -114,33 +119,16 @@ func writeHeader(w io.Writer, hdr *Header) error {
 	return nil
 }
 
-func packUint64(w io.Writer, value int64, fieldWidth int) error {
-	return packString(w, strconv.FormatInt(value, 10), fieldWidth)
-}
-
-func packOctal(w io.Writer, value uint32, fieldWidth int) error {
-	return packString(w, fmt.Sprintf("100%03o", value), fieldWidth)
-}
-
-func packString(w io.Writer, s string, fieldWidth int) error {
-	data, err := expandToByteField(s, fieldWidth)
-	if err != nil {
-		return err
+func packString(field []byte, value string) error {
+	if len(value) > len(field) {
+		return fmt.Errorf("%d byte value %q is too large for %d byte field", len(value), value, len(field))
 	}
 
-	_, err = w.Write(data)
+	copy(field, value)
 
-	return err
-}
-
-func expandToByteField(s string, fieldWidth int) ([]byte, error) {
-	switch {
-	case len(s) < fieldWidth:
-		return []byte(s + strings.Repeat(" ", fieldWidth-len(s))), nil
-	case len(s) == fieldWidth:
-		return []byte(s), nil
-	default:
-		return nil, fmt.Errorf("%d byte value %q is too large for %d byte field",
-			len(s), s, fieldWidth)
+	for i := len(value); i < len(field); i++ {
+		field[i] = ' '
 	}
+
+	return nil
 }

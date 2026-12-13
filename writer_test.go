@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 )
 
 func TestNewWriterFile(t *testing.T) {
@@ -167,6 +168,93 @@ func TestWriterModeField(t *testing.T) {
 		if got := buf.String()[offset : offset+modeFieldSize]; got != tc.want {
 			t.Errorf("mode field for %o: got %q, want %q", tc.mode, got, tc.want)
 		}
+	}
+}
+
+func TestWriterRejectsInvalidHeaderBeforeOutput(t *testing.T) {
+	t.Parallel()
+
+	for _, backend := range []string{"stream", "file"} {
+		t.Run(backend, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				buf bytes.Buffer
+				dst io.Writer = &buf
+				f   *os.File
+			)
+
+			if backend == "file" {
+				f = tempFile(t)
+				dst = f
+			}
+
+			contents := func() []byte {
+				t.Helper()
+
+				if f == nil {
+					return buf.Bytes()
+				}
+
+				data, err := os.ReadFile(f.Name())
+				if err != nil {
+					t.Fatalf("read output: %v", err)
+				}
+
+				return data
+			}
+
+			w := NewWriter(dst)
+			invalid := []Header{
+				{Name: "bad_uid", Size: 1, UID: 1_000_000},
+				{Name: "bad_gid", Size: UnknownSize, GID: 1_000_000},
+				{Name: "negative", Size: -1},
+				{Name: "oversize", Size: maxSize + 1},
+				{Name: "extended size overflow", Size: maxSize},
+			}
+
+			for _, header := range invalid {
+				err := w.WriteHeader(&header)
+				if err == nil {
+					t.Fatalf("accepted invalid header %q", header.Name)
+				}
+
+				if n := len(contents()); n != 0 {
+					t.Fatalf("invalid header %q emitted %d bytes", header.Name, n)
+				}
+			}
+
+			err := w.WriteHeader(&Header{Name: "first", ModTime: time.Unix(0, 0), Mode: 0o644, Size: UnknownSize})
+			if err != nil {
+				t.Fatalf("write valid header: %v", err)
+			}
+
+			_, err = w.Write([]byte("abc"))
+			if err != nil {
+				t.Fatalf("write valid body: %v", err)
+			}
+
+			before := bytes.Clone(contents())
+
+			err = w.WriteHeader(&invalid[0])
+			if err == nil {
+				t.Fatal("accepted invalid header after valid member")
+			}
+
+			if !bytes.Equal(contents(), before) {
+				t.Fatal("invalid header changed the output of the pending member")
+			}
+
+			err = w.Close()
+			if err != nil {
+				t.Fatalf("finalize valid member: %v", err)
+			}
+
+			want := GlobalHeader + rawMemberHeader("first", 3) + "abc\n"
+			if got := string(contents()); got != want {
+				t.Fatalf("archive after Close: got %q, want %q", got, want)
+			}
+		})
 	}
 }
 
