@@ -1,7 +1,6 @@
 version: "2"
 linters:
-  default: none
-  disable:
+  enable:
     - asasalint
     - asciicheck
     - bidichk
@@ -27,7 +26,7 @@ linters:
     - godot
     - godox
     - goheader
-    - gomodguard
+    - gomodguard_v2
     - goprintffuncname
     - gosmopolitan
     - govet
@@ -74,6 +73,15 @@ linters:
     - wsl_v5
     - zerologlint
     - noinlineerr
+    - exptostd
+    - gosec
+    - intrange
+    - iotamixing
+    - mnd
+    - nilnesserr
+    - paralleltest
+    - perfsprint
+    - recvcheck
   settings:
     lll:
       line-length: 130
@@ -102,6 +110,10 @@ linters:
       - third_party$
       - builtin$
       - examples$
+    rules:
+      - path: _test\.go
+        linters:
+          - goconst
 formatters:
   enable:
     - gofmt

@@ -5,6 +5,7 @@
 package ar
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"math"
@@ -39,18 +40,18 @@ var (
 	// in the file header. ErrWriteTooLong is not returned in auto-correcting
 	// mode (when Header.Size == UnknownSize) where the header size is
 	// retroactively corrected instead.
-	ErrWriteTooLong = fmt.Errorf("write too long")
+	ErrWriteTooLong = errors.New("write too long")
 
 	// ErrWriteTooShort is returned when a new header is appended or if the file
 	// is closed before writing as many bytes for the previous file entry as
 	// advertised in the corresponding header. ErrWriteTooShort is not returned
 	// in auto-correcting mode (when Header.Size == UnknownSize) where the
 	// header size is retroactively corrected instead.
-	ErrWriteTooShort = fmt.Errorf("write too short")
+	ErrWriteTooShort = errors.New("write too short")
 
 	// ErrInvalidGlobalHeader is returned by NewReader if the provided data does
 	// not start with the correct ar global header.
-	ErrInvalidGlobalHeader = fmt.Errorf("invalid global header")
+	ErrInvalidGlobalHeader = errors.New("invalid global header")
 )
 
 const (
@@ -107,11 +108,11 @@ func (h *Header) hasExtendedName() bool {
 }
 
 func (h *Header) extendedNameSize() int {
-	return len(h.Name) + (4 - len(h.Name)%4) //nolint:gomnd
+	return len(h.Name) + (4 - len(h.Name)%4) //nolint:mnd
 }
 
 func (h *Header) extendedNameBytes() []byte {
-	return append([]byte(h.Name), make([]byte, (4-len(h.Name)%4))...) //nolint:gomnd
+	return append([]byte(h.Name), make([]byte, (4-len(h.Name)%4))...) //nolint:mnd
 }
 
 // NewHeaderFromFile creates an ar header based on the stat information of a

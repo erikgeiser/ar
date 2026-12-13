@@ -1,6 +1,7 @@
 package ar
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,7 +65,7 @@ func (w *fileWriter) WriteHeader(hdr *Header) error {
 
 func (w *fileWriter) Write(data []byte) (int, error) {
 	if w.currentHeader == nil {
-		return 0, fmt.Errorf("writing data without header")
+		return 0, errors.New("writing data without header")
 	}
 
 	if w.currentHeader.Size != UnknownSize &&
@@ -91,7 +92,7 @@ func (w *fileWriter) finalizeEntry() error {
 		return nil
 	case w.currentHeader.Size == UnknownSize: // auto-correcting mode
 		if w.currentEntrySizeOffset == 0 {
-			return fmt.Errorf("cannot find header of the current entry")
+			return errors.New("cannot find header of the current entry")
 		}
 
 		if w.currentHeader.hasExtendedName() {

@@ -215,7 +215,7 @@ func TestReadBSDNameExtension(t *testing.T) {
 		t.Fatalf("read file content: %v", err)
 	}
 
-	expectedData := "content\n" //nolint
+	expectedData := "content\n"
 	if !bytes.Equal(data, []byte(expectedData)) {
 		t.Fatalf("data mismatch: got %q instead of %q", string(data), expectedData)
 	}

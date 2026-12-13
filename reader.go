@@ -2,6 +2,7 @@ package ar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -77,7 +78,7 @@ func (r *Reader) Next() (*Header, error) {
 	r.remainingSize = hdr.Size
 
 	// announce padding
-	r.expectPadding = hdr.Size%2 != 0
+	r.expectPadding = hdr.Size%2 != 0 //nolint:mnd
 
 	return &hdr, nil
 }
@@ -154,7 +155,7 @@ func (r *Reader) parseHeader(hdr *Header) error {
 	case len(gnuExtendedNameOffset) == 2 && !r.DisableGnuExtensions:
 		// lookup actual file name from the GNU file name lookup table
 		if r.gnuNameBuffer == nil {
-			return fmt.Errorf("encountered name reference without prior name table declaration")
+			return errors.New("encountered name reference without prior name table declaration")
 		}
 
 		nameOffset, err := strconv.Atoi(gnuExtendedNameOffset[1])

@@ -2,6 +2,7 @@ package ar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -54,7 +55,7 @@ func (w *defaultWriter) WriteHeader(hdr *Header) error {
 
 func (w *defaultWriter) Write(data []byte) (int, error) {
 	if w.currentHeader == nil {
-		return 0, fmt.Errorf("writing data without header")
+		return 0, errors.New("writing data without header")
 	}
 
 	// in auto-correcting mode the data is buffered until the size is known

@@ -51,6 +51,8 @@ func TestWriterReusesHeader(t *testing.T) {
 			}
 
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
 				var (
 					buf bytes.Buffer
 					dst io.Writer = &buf
@@ -184,6 +186,8 @@ func TestStreamWriterOutputError(t *testing.T) {
 		{"alignment write", 3, "abc", 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
 			remaining := len(GlobalHeader) + HeaderSize + tc.accepted
 
 			w := NewWriter(writerFunc(func(p []byte) (int, error) {
@@ -232,7 +236,7 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 func tempFile(tb testing.TB) *os.File {
 	tb.Helper()
 
-	f, err := os.CreateTemp("", "ar_test")
+	f, err := os.CreateTemp(tb.TempDir(), "ar_test")
 	if err != nil {
 		tb.Fatalf("create temp file: %v", err)
 	}

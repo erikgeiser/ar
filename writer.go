@@ -18,13 +18,13 @@ type Writer interface {
 	// auto-corrected. File names longer than 16 characters will be written
 	// using BSD file name extension. The Writer takes a copy of the header;
 	// callers may reuse it after WriteHeader returns.
-	WriteHeader(*Header) error
+	WriteHeader(header *Header) error
 
 	// Write writes the actual file content corresponding to the file header that
 	// was previously written using WriteHeader. An ar file can be written in
 	// multiple consecutive Write calls. Write can return both a positive byte
 	// count and an error if the underlying output accepts only part of the data.
-	Write([]byte) (int, error)
+	Write(data []byte) (int, error)
 
 	// Close ensures that the complete ar content is flushed.
 	Close() error

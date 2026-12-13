@@ -11,19 +11,24 @@ import (
 )
 
 func ExampleNewWriter() {
-	// setup file to be copied into the ar archive
-	f, _ := os.CreateTemp("", "ar_example")
+	// Open a file to copy into the archive.
+	f, err := os.Open("testdata/first_even")
+	if err != nil {
+		panic(err)
+	}
 	defer f.Close()
-	defer os.RemoveAll(f.Name())
 
 	var buffer bytes.Buffer
 
 	arWriter := NewWriter(&buffer)
 
-	stat, _ := os.Stat(f.Name())
+	stat, err := f.Stat()
+	if err != nil {
+		panic(err)
+	}
 
 	// write file header based on the file's stat
-	err := arWriter.WriteHeader(NewHeaderFromFileInfo(stat))
+	err = arWriter.WriteHeader(NewHeaderFromFileInfo(stat))
 	if err != nil {
 		panic(err)
 	}
@@ -40,15 +45,30 @@ func ExampleNewWriter() {
 		panic(err)
 	}
 
-	// print ar archive to stdout
-	fmt.Println(buffer.String())
+	// Read back the member header from the finished archive.
+	arReader, err := NewReader(&buffer)
+	if err != nil {
+		panic(err)
+	}
+
+	member, err := arReader.Next()
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("Archived %s (%d bytes)\n", member.Name, member.Size)
+	// Output: Archived first_even (16 bytes)
 }
 
-func ExampleWriter_WriteHeader_unknownSize() { //nolint:nosnakecase
+func ExampleWriter_WriteHeader_unknownSize() {
 	// setup temporary ar file
-	f, _ := os.CreateTemp("", "ar_example")
+	f, err := os.CreateTemp("", "ar_example")
+	if err != nil {
+		panic(err)
+	}
+
+	defer os.Remove(f.Name())
 	defer f.Close()
-	defer os.RemoveAll(f.Name())
 
 	data := []byte("compressible data: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 
@@ -58,7 +78,7 @@ func ExampleWriter_WriteHeader_unknownSize() { //nolint:nosnakecase
 
 	// write a file header for the compressed data while signaling that the file
 	// size needs to be automatically determined using the UnknownSize constant
-	err := arWriter.WriteHeader(&Header{
+	err = arWriter.WriteHeader(&Header{
 		Name:    "data.gz",
 		ModTime: time.Now(),
 		Mode:    0o644,
@@ -85,10 +105,32 @@ func ExampleWriter_WriteHeader_unknownSize() { //nolint:nosnakecase
 	if err != nil {
 		panic(err)
 	}
+
+	// Read back the header to check that the size was filled in.
+	_, err = f.Seek(0, io.SeekStart)
+	if err != nil {
+		panic(err)
+	}
+
+	arReader, err := NewReader(f)
+	if err != nil {
+		panic(err)
+	}
+
+	member, err := arReader.Next()
+	if err != nil {
+		panic(err)
+	}
+
+	fmt.Printf("%s: compressed size recorded: %t\n", member.Name, member.Size > 0 && member.Size != UnknownSize)
+	// Output: data.gz: compressed size recorded: true
 }
 
 func ExampleNewReader() {
-	f, _ := os.Open("example.a")
+	f, err := os.Open("testdata/even_file_sizes.a")
+	if err != nil {
+		panic(err)
+	}
 	defer f.Close()
 
 	arReader, err := NewReader(f)
@@ -111,5 +153,9 @@ func ExampleNewReader() {
 		panic(err)
 	}
 
-	fmt.Println(string(content))
+	fmt.Print(string(content))
+
+	// Output:
+	// first_even:
+	// even file size!
 }
